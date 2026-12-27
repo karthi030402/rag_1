@@ -30,20 +30,26 @@ from src.pipeline import ask
 from src.retriever import retrieve
 
 
+_QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
+
+
 def _normalize(text: str) -> str:
-    """Lowercase and collapse whitespace, so a phrase that wraps onto a new
-    line in the PDF still matches. The wording itself must still be exact."""
-    return re.sub(r"\s+", " ", text).lower().strip()
+    """Lowercase, straighten curly quotes and collapse whitespace, so a phrase
+    that wraps onto a new line in the PDF, or "Cohen’s" vs "Cohen's", still
+    matches. The wording itself must still be exact."""
+    return re.sub(r"\s+", " ", text.translate(_QUOTES)).lower().strip()
 
 
 def _match_group(answer: str, group) -> "str | None":
     """Return the first alternative of a keyword group found in the answer, or None.
 
-    Word boundary at the start only: "each" won't match "reach", but "repeat"
-    still matches "repeatedly". A plain string is a one-alternative group.
+    Must not be preceded by a letter/digit: "each" won't match "reach", but
+    "repeat" still matches "repeatedly". (Unlike a \\b word boundary, this also
+    works for alternatives starting with punctuation, like "'w'".)
+    A plain string is a one-alternative group.
     """
     for alt in [group] if isinstance(group, str) else group:
-        if re.search(r"\b" + re.escape(alt.lower()), answer):
+        if re.search(r"(?<!\w)" + re.escape(_normalize(alt)), answer):
             return alt
     return None
 
@@ -55,7 +61,21 @@ def _first_rank_matching(items_in_rank_order: List, predicate) -> "int | None":
     return None
 
 
+def _answerable(golden_set: List[Dict]) -> List[Dict]:
+    # Questions the books don't cover have no expected page; they only test generation.
+    return [item for item in golden_set if item.get("expected_page") is not None]
+
+
+def _breakdown(per_question: List[Dict], key: str, passed: str) -> Dict[str, str]:
+    """e.g. {"definition": "17/19", "how-why": "5/7"} for the given pass flag."""
+    groups: Dict[str, List[bool]] = {}
+    for q in per_question:
+        groups.setdefault(q[key], []).append(bool(q[passed]))
+    return {k: f"{sum(v)}/{len(v)}" for k, v in groups.items()}
+
+
 def evaluate_retrieval(golden_set: List[Dict] = GOLDEN_SET) -> Dict:
+    golden_set = _answerable(golden_set)
     page_hits = 0
     page_reciprocal_ranks = []
     content_hits = 0
@@ -82,8 +102,11 @@ def evaluate_retrieval(golden_set: List[Dict] = GOLDEN_SET) -> Dict:
 
         per_question.append({
             "question": item["question"],
+            "type": item.get("type", "definition"),
+            "book": item["expected_source"],
             "expected_page": item["expected_page"],
             "retrieved_pages": pages,
+            "retrieved": [(c["source"], c["page"]) for c in chunks],
             "page_hit": page_hit,
             "page_rank": page_rank,
             "content_hit": content_hit,
@@ -96,6 +119,8 @@ def evaluate_retrieval(golden_set: List[Dict] = GOLDEN_SET) -> Dict:
         "page_mrr": sum(page_reciprocal_ranks) / n,
         "content_hit_rate": content_hits / n,
         "content_mrr": sum(content_reciprocal_ranks) / n,
+        "content_hits_by_type": _breakdown(per_question, "type", "content_hit"),
+        "content_hits_by_book": _breakdown(per_question, "book", "content_hit"),
         "per_question": per_question,
     }
 
@@ -113,6 +138,8 @@ def evaluate_generation(golden_set: List[Dict] = GOLDEN_SET) -> Dict:
         correct += passed
         per_question.append({
             "question": item["question"],
+            "type": item.get("type", "definition"),
+            "book": item.get("expected_source") or "(none)",
             "answer": result["answer"],
             "expected_keywords": item["expected_keywords"],
             "matched_keywords": matched,
@@ -122,6 +149,8 @@ def evaluate_generation(golden_set: List[Dict] = GOLDEN_SET) -> Dict:
     n = len(golden_set)
     return {
         "answer_accuracy": correct / n,
+        "passed_by_type": _breakdown(per_question, "type", "passed"),
+        "passed_by_book": _breakdown(per_question, "book", "passed"),
         "per_question": per_question,
     }
 

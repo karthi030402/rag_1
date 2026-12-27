@@ -6,3 +6,4 @@ storage/
 data/*.pdf
 !data/.gitkeep
 .claude/
+.DS_Store

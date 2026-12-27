@@ -11,11 +11,13 @@ DATA_DIR = BASE_DIR / "data"        # put textbook PDFs here
 STORAGE_DIR = BASE_DIR / "storage"  # persistent vector DB lives here
 
 # --- Chunking ---
-# "sentence" packs whole sentences into chunks; "fixed" is the old character window.
+# "sentence" packs whole sentences into chunks within each page; "structural" packs
+# them within each book section (across page breaks) and embeds the section title
+# with each chunk; "fixed" is the old character window.
 # Re-run `python main.py index` after changing any of these.
 CHUNK_STRATEGY = os.getenv("CHUNK_STRATEGY", "sentence")
-CHUNK_SIZE = 800       # max characters per chunk
-CHUNK_OVERLAP = 150    # max characters repeated from the end of the previous chunk
+CHUNK_SIZE = 600       # max characters per chunk (800 until Entry 9)
+CHUNK_OVERLAP = 120    # max characters repeated from the end of the previous chunk (150 until Entry 9)
 
 # --- Embedding ---
 # Changing the model requires a full `python main.py index` — old vectors aren't comparable.
@@ -31,6 +33,33 @@ COLLECTION_NAME = "textbook"
 # distance = 1 - cosine similarity directly. Re-run `python main.py index` after changing.
 DISTANCE_METRIC = "cosine"
 TOP_K = 4               # how many chunks to retrieve per question
+# How many candidates Chroma's approximate (HNSW) search explores per query.
+# Chroma's default of 10 missed true nearest neighbours for ~1 in 6 golden
+# questions, differently on each load; 100 matches exact search here at no
+# noticeable cost for a few thousand chunks. Set when the index is built.
+HNSW_SEARCH_EF = 100
+
+# --- Retrieval mode ---
+# "dense" = embedding search only. "hybrid" = embedding search fused with BM25 keyword
+# search (reciprocal rank fusion). Override per run with `python main.py <cmd> --retrieval
+# hybrid`, or for the API server with RETRIEVAL_MODE=hybrid. No re-index needed.
+RETRIEVAL_MODE = os.getenv("RETRIEVAL_MODE", "dense")
+HYBRID_CANDIDATES = 50     # chunks taken from each ranking before fusing
+HYBRID_BM25_WEIGHT = 0.3   # BM25's vote relative to dense (1.0); 0.3 kept MRR closest to dense
+RRF_K = 60                 # rank damping: higher = rank differences matter less
+
+# --- Reranking (optional) ---
+# "none" = keep the dense/hybrid order. Otherwise a cross-encoder rescores the first
+# RERANK_CANDIDATES results and keeps the best TOP_K. Works with either retrieval mode.
+# Override per run with `--rerank minilm|bge`, or for the API server with RERANKER=bge.
+# In-memory test (Entry 11 index): both lowered content hit rate vs dense (bge 80.77%,
+# minilm 73.08%); bge fixed Think Bayes misses but lost code-heavy Think Python ones.
+RERANKER = os.getenv("RERANKER", "none")
+RERANKER_MODELS = {
+    "minilm": "cross-encoder/ms-marco-MiniLM-L-6-v2",   # ~22M params, ~0.07 s per question
+    "bge": "BAAI/bge-reranker-base",                    # ~278M params, ~0.45 s per question
+}
+RERANK_CANDIDATES = 20     # how many first-stage results the cross-encoder rescores
 
 # --- Generation ---
 # Claude API is used when a key is present; otherwise generation falls back to

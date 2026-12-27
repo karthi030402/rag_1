@@ -4,7 +4,7 @@ import shutil
 import sqlite3
 import uuid
 from contextlib import closing
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import chromadb
 
@@ -19,7 +19,7 @@ def _get_client() -> chromadb.ClientAPI:
 def _collection_metadata() -> Dict:
     # The distance metric is fixed when a collection is created; changing
     # config.DISTANCE_METRIC only takes effect after `python main.py index`.
-    return {"hnsw:space": config.DISTANCE_METRIC}
+    return {"hnsw:space": config.DISTANCE_METRIC, "hnsw:search_ef": config.HNSW_SEARCH_EF}
 
 
 def get_collection():
@@ -70,8 +70,25 @@ def remove_orphan_segment_dirs() -> List[str]:
 def add_chunks(collection, chunks: List[Dict], embeddings: List[List[float]]) -> None:
     ids = [f"{c['source']}-p{c['page']}-{i}" for i, c in enumerate(chunks)]
     documents = [c["text"] for c in chunks]
-    metadatas = [{"source": c["source"], "page": c["page"]} for c in chunks]
+    metadatas = [
+        {
+            "source": c["source"],
+            "page": c["page"],
+            # Recorded so `main.py add` can chunk a new book the same way as the rest.
+            "chunking": config.CHUNK_STRATEGY,
+            # "section" exists only with CHUNK_STRATEGY=structural.
+            **({"section": c["section"]} if c.get("section") else {}),
+        }
+        for c in chunks
+    ]
     collection.add(ids=ids, documents=documents, embeddings=embeddings, metadatas=metadatas)
+
+
+def indexed_chunk_strategy(collection) -> Optional[str]:
+    """The CHUNK_STRATEGY the stored chunks were made with, or None if the
+    collection is empty or was indexed before this was recorded."""
+    metadatas = collection.get(limit=1, include=["metadatas"])["metadatas"]
+    return metadatas[0].get("chunking") if metadatas else None
 
 
 def is_indexed(collection, source: str) -> bool:
